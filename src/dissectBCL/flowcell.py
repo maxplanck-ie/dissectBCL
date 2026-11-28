@@ -984,7 +984,12 @@ class sampleSheetClass:
                             "project/sample (name mismatch?): "
                             f"{unmatched['SampleName'].tolist()}"
                         )
-                ssDic[key] = {"sampleSheet": mergeDF, "lane": lane}
+                    ssDic[key] = {"sampleSheet": mergeDF, "lane": lane}
+                else:
+                    ssDic[key] = {
+                        "sampleSheet": ssdf[ssdf["Lane"] == lane],
+                        "lane": lane,
+                    }
         else:
             laneLis = [str(lane) for lane in range(1, self.runInfoLanes + 1, 1)]
             laneStr = self.flowcell + "_lanes_" + "_".join(laneLis)

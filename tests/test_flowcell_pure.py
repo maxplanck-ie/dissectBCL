@@ -1041,3 +1041,33 @@ class Test_sampleSheetClass_noProjectColumn:
         assert mock_mail.call_args.args[2] is config
         assert "'Project' column" in mock_mail.call_args.args[1]
         assert expected in mock_mail.call_args.args[1]
+
+
+class Test_parseSS_aviti_split:
+    def _fake_self(self, tmp_path):
+        manifest = tmp_path / "RunManifest.csv"
+        manifest.write_text(
+            "[SETTINGS]\nSettingName,Value\n\n[SAMPLES]\n"
+            "SampleName,Index1,Index2,Lane,Project\n"
+            "S1,AAAAAAAA,CCCCCCCC,1,P1\n"
+            "S2,GGGGGGGG,TTTTTTTT,2,P2\n"
+        )
+        return SimpleNamespace(
+            origSs=str(manifest),
+            flowcell="FC1",
+            runInfoLanes=2,
+            config=None,
+            decideSplit=lambda aviti: True,
+        )
+
+    def test_split_without_parkour_data_keeps_manifest_rows_per_lane(self, tmp_path):
+        # A split flowcell with an empty Parkour frame used to raise
+        # UnboundLocalError (mergeDF was only assigned when Parkour had data).
+        fake_self = self._fake_self(tmp_path)
+
+        ssDic = sampleSheetClass.parseSS_aviti(fake_self, pd.DataFrame())
+
+        assert list(ssDic) == ["FC1_lanes_1", "FC1_lanes_2"]
+        assert ssDic["FC1_lanes_1"]["sampleSheet"]["SampleName"].tolist() == ["S1"]
+        assert ssDic["FC1_lanes_2"]["sampleSheet"]["SampleName"].tolist() == ["S2"]
+        assert ssDic["FC1_lanes_2"]["lane"] == 2
