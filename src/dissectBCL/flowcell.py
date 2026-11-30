@@ -34,7 +34,7 @@ from dissectBCL.fakeNews import (
     pushParkour,
     shipFiles,
 )
-from dissectBCL.misc import P5Seriesret, umlautDestroyer
+from dissectBCL.misc import P5Seriesret, shortGenome, shortProject, umlautDestroyer
 from dissectBCL.postmux import (
     clumper,
     kraken,
@@ -1175,11 +1175,11 @@ class drHouseClass:
                 except TypeError:  # NA / no reads retrieved
                     krakfrag = "NA"
                 krakenOrg = self.contamination[optLis[1]][1].lower()
-                parkourOrg = self.contamination[optLis[1]][2].lower()
+                parkourOrg = shortGenome(self.contamination[optLis[1]][2])
                 extendedOrg = self.contamination[optLis[1]][3]
             tableCont.append(
                 [
-                    optLis[0],  # Project
+                    shortProject(optLis[0]),  # Project number
                     optLis[2],  # Sample
                     optLis[1],  # SampleID
                     optDupRet(optLis[3]),  # OptDup,
