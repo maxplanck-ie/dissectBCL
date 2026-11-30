@@ -1104,6 +1104,23 @@ def sendMqcReports(outPath, tdirs, project=None):
         shutil.copyfile(_mq, bout)
 
 
+def shortProject(project):
+    """
+    'Project_4132_Yi_Oudelaar' -> '4132'. Names not in that form pass through.
+    """
+    m = re.match(r"Project_(\d+)_", project)
+    return m.group(1) if m else project
+
+
+def shortGenome(org):
+    """
+    Parkour organism 'UCSC: H. sapiens (GRCh38)' -> 'GRCh38' (case kept).
+    Strings without parentheses pass through.
+    """
+    m = re.search(r"\(([^()]*)\)\s*$", org)
+    return m.group(1) if m else org
+
+
 def matchOptdupsReqs(optDups, ssdf):
     """
     Takes a nested list (optDups) with:
