@@ -827,9 +827,9 @@ class Test_gatherFinalMetrics_aviti:
         )
         pd.DataFrame(
             {
-                "I1": ["AAAA", "GGGG"],
-                "I2": ["CCCC", "TTTT"],
-                "Count": [50, 30],
+                "I1": ["GCACATAGTC", "AAAA", "ATGTCGCT", "GGGG"],
+                "I2": ["GACTACTAGC", "CCCC", "CTAGCTCG", "TTTT"],
+                "Count": [700, 50, 100, 30],
             }
         ).to_csv(outPath / "UnassignedSequences.csv", index=False)
 
@@ -863,9 +863,14 @@ class Test_gatherFinalMetrics_aviti:
 
         assert result["undetermined"] == 200
         assert result["totalReads"] == 1000
+        # PhiX control pairs (10 nt and truncated 8 nt) are kept out of the top list
         assert result["topBarcodes"] == {
-            "AAAA+CCCC": [0.0, 0.62],
-            "GGGG+TTTT": [0.0, 0.38],
+            "AAAA+CCCC": [0.0, 0.06],
+            "GGGG+TTTT": [0.0, 0.03],
+        }
+        assert result["phixBarcodes"] == {
+            "GCACATAGTC+GACTACTAGC": [0.0, 0.8],
+            "ATGTCGCT+CTAGCTCG": [0.0, 0.11],
         }
         assert result["optDup"] == [["P1", "S1", "SampleOne", "NA", 0.8, 800000]]
         assert result["contamination"] == {}

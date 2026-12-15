@@ -1115,29 +1115,23 @@ class drHouseClass:
                 for subkey in self.exitStats[key]:
                     message += f"return {subkey}: {self.exitStats[key][subkey]}\n"
 
-        # undetermined table
+        # undetermined tables (unassigned, and known PhiX control barcodes)
         undtableHead = ["P7", "P5", "# reads (M)", "% of und. Reads"]
-        undtableCont = []
-        for comb in self.topBarcodes:
-            combSplit = comb.split("+")
-            if len(combSplit) == 1:
-                undtableCont.append(
-                    [
-                        combSplit[0],
-                        "NA",
-                        self.topBarcodes[comb][0],
-                        self.topBarcodes[comb][1] * 100,
-                    ]
-                )
-            else:
-                undtableCont.append(
-                    [
-                        combSplit[0],
-                        combSplit[1],
-                        self.topBarcodes[comb][0],
-                        self.topBarcodes[comb][1] * 100,
-                    ]
-                )
+
+        def barcodeRows(barcodes):
+            rows = []
+            for comb, (reads, frac) in barcodes.items():
+                combSplit = comb.split("+")
+                p5 = combSplit[1] if len(combSplit) > 1 else "NA"
+                rows.append([combSplit[0], p5, reads, frac * 100])
+            return rows
+
+        undtableCont = barcodeRows(self.topBarcodes)
+        phixHtml = ""
+        if self.phixBarcodes:
+            phixHtml = "<h3>PhiX control barcodes</h3>" + tabulate(
+                barcodeRows(self.phixBarcodes), undtableHead, tablefmt="html"
+            )
 
         # append message
         _html.add(div((i, br()) for i in message.splitlines()))
@@ -1206,6 +1200,7 @@ class drHouseClass:
             + P5RCstr
             + "<h3>Top unknown barcodes</h3>"
             + tabulate(undtableCont, undtableHead, tablefmt="html")
+            + phixHtml
             + "<h3>Samples</h3>"
             + tabulate(tableCont, tableHead, tablefmt="html", disable_numparse=True)
         )
@@ -1215,6 +1210,7 @@ class drHouseClass:
         self.undetermined = qcdic["undetermined"]
         self.totalReads = qcdic["totalReads"]
         self.topBarcodes = qcdic["topBarcodes"]
+        self.phixBarcodes = qcdic["phixBarcodes"]
         self.spaceFree_rap = qcdic["spaceFree_rap"]
         self.spaceFree_sol = qcdic["spaceFree_sol"]
         self.runTime = qcdic["runTime"]
