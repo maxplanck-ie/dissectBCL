@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.13.0](https://github.com/maxplanck-ie/dissectBCL/compare/v1.12.0...v1.13.0) (2026-12-17)
+
+
+### Features
+
+* **email:** list PhiX apart from unknown barcodes (Aviti and Illumina) ([#380](https://github.com/maxplanck-ie/dissectBCL/issues/380)) ([4c7065c](https://github.com/maxplanck-ie/dissectBCL/commit/4c7065c3761aae628a81f49f40e4fb90b08df847))
+* **email:** show project number and bare genome build in samples table ([#377](https://github.com/maxplanck-ie/dissectBCL/issues/377)) ([33a6894](https://github.com/maxplanck-ie/dissectBCL/commit/33a689479b772a963b922e04f4467ab138a864a6))
+* force lane split when lanes mix scATAC and non-scATAC ([#374](https://github.com/maxplanck-ie/dissectBCL/issues/374)) ([e691746](https://github.com/maxplanck-ie/dissectBCL/commit/e6917460465892b16131bda8348809bd75f2c89e))
+
+
+### Bug Fixes
+
+* avoid UnboundLocalError in parseSS_aviti when splitting without Parkour data ([#375](https://github.com/maxplanck-ie/dissectBCL/issues/375)) ([5fabc00](https://github.com/maxplanck-ie/dissectBCL/commit/5fabc00b4d0ce1ebda52db662348883440fdb2d3))
+
 ## [1.12.0](https://github.com/maxplanck-ie/dissectBCL/compare/v1.11.4...v1.12.0) (2026-11-23)
 
 
