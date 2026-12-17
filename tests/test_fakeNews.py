@@ -14,6 +14,8 @@ from dissectBCL.fakeNews import (
     RESTART_NOTICE,
     buildContaminationDic,
     gatherFinalMetrics,
+    getPhixBarcodes,
+    isPhixBarcode,
     mailHome,
     parseAvitiLoadingFormat,
     parseAvitiPhixByLane,
@@ -817,6 +819,33 @@ class Test_buildContaminationDic:
         assert result["S1"] == ["NA", "None", "mouse (GRCm39)", ""]
 
 
+def _phix_config():
+    config = configparser.ConfigParser()
+    config["phix"] = {
+        "aviti": "ATGTCGCTAG+CTAGCTCGTA, CACAGATCGT+ACGAGAGTCT,"
+        "GCACATAGTC+GACTACTAGC, TGTGTCGACA+TGTCTGACAG",
+        "illumina": "GGGGGGGGGG+AGATCTCGGT, GGGGGGGGGG",
+    }
+    return config
+
+
+class Test_getPhixBarcodes:
+    def test_parses_pairs_and_single_index(self):
+        assert getPhixBarcodes(_phix_config(), "novaseq") == [
+            ("GGGGGGGGGG", "AGATCTCGGT"),
+            ("GGGGGGGGGG",),
+        ]
+
+    def test_missing_section_means_no_phix(self):
+        assert getPhixBarcodes(configparser.ConfigParser(), "aviti") == []
+
+    def test_swapped_or_extra_indices_do_not_match(self):
+        known = [("ATGTCGCTAG", "CTAGCTCGTA")]
+        assert isPhixBarcode(["ATGTCGCT", "CTAGCTCG"], known)
+        assert not isPhixBarcode(["CTAGCTCGTA", "ATGTCGCTAG"], known)
+        assert not isPhixBarcode(["ATGTCGCTAG"], known)
+
+
 class Test_gatherFinalMetrics_aviti:
     def test_computes_run_and_sample_metrics(self, tmp_path):
         outLane = "run1_lanes_1"
@@ -858,6 +887,7 @@ class Test_gatherFinalMetrics_aviti:
             flowcellID="FCID123",
             transferTime=datetime.timedelta(minutes=1),
             exitStats={},
+            config=_phix_config(),
         )
 
         result = gatherFinalMetrics(outLane, flowcell)
@@ -921,6 +951,7 @@ class Test_gatherFinalMetrics_illumina_barcodes:
             flowcellID="FCID123",
             transferTime=datetime.timedelta(minutes=1),
             exitStats={},
+            config=_phix_config(),
         )
         return gatherFinalMetrics(outLane, flowcell)
 

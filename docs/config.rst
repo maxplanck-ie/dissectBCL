@@ -13,6 +13,7 @@ The configfile is an `ini <https://en.wikipedia.org/wiki/INI_file>`_ file which 
 #. :ref:`parkour <parkour>`
 #. :ref:`software <software>`
 #. :ref:`screening <screening>`
+#. :ref:`phix <phix>`
 #. :ref:`misc <misc>`
 #. :ref:`communication <communication>`
 
@@ -117,6 +118,18 @@ unclassified reads gets identified.
 Omitting the ``[screening]`` section entirely, or leaving ``plusPFdb``
 unset or pointing at a path that doesn't exist, turns PlusPF escalation
 off without affecting any other config or the routine kraken2 screen.
+
+.. _phix:
+
+phix
+----
+
+The *phix block* lists the index sequences of the PhiX control library. In the demux email, undetermined barcodes that match are listed in a separate "PhiX control barcodes" table instead of the top unknown barcodes.
+
+#. aviti: comma-separated list of ``I1+I2`` pairs.
+#. illumina: comma-separated list of ``P7+P5`` pairs. A single index (no ``+``) matches runs with one index only.
+
+A barcode matches when it has the same number of indices as the entry, in the same order and strand, and each index is a prefix of the listed one or the reverse (so 8 nt reads match a 10 nt entry). Reverse complements and swapped indices do not match: add them as extra entries. Omitting the section (or a key) means no barcode is reported as PhiX.
 
 .. _misc:
 

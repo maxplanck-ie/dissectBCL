@@ -772,45 +772,41 @@ def buildContaminationDic(outPath, ssdf):
     return sampleDiv
 
 
-# Element PhiX Control Library index pairs (I1, I2). Reads that carry these
-# are the spiked-in control, not unassigned barcodes.
-PHIX_BARCODES = [
-    ("ATGTCGCTAG", "CTAGCTCGTA"),
-    ("CACAGATCGT", "ACGAGAGTCT"),
-    ("GCACATAGTC", "GACTACTAGC"),
-    ("TGTGTCGACA", "TGTCTGACAG"),
-]
+def getPhixBarcodes(config, sequencer):
+    """PhiX control barcodes from [phix] in the config, as a list of tuples of
+    index sequences. The key is 'aviti' or 'illumina'; each value is a comma
+    separated list of pairs 'I1+I2' (a single index is just 'I1').
+    No [phix] section or key means no barcode is treated as PhiX."""
+    key = "aviti" if sequencer == "aviti" else "illumina"
+    raw = config.get("phix", key, fallback="")
+    return [
+        tuple(i.strip() for i in pair.split("+"))
+        for pair in raw.split(",")
+        if pair.strip()
+    ]
 
 
-def isPhixBarcode(bcs):
-    """True if the observed index sequences match a PhiX control pair.
-    Observed barcodes may be shorter than the 10 nt reference (e.g. 8 nt),
-    so the comparison is prefix-based."""
+def isPhixBarcode(bcs, known):
+    """True if the observed index sequences match one of the known PhiX
+    barcodes. Same number of indices, same order and strand as in the config.
+    Observed barcodes may be shorter or longer than the reference (e.g. 8 vs
+    10 nt), so each index is compared by prefix."""
     return any(
-        all(
-            k.startswith(b) or b.startswith(k) for k, b in zip(known, bcs, strict=False)
-        )
-        for known in PHIX_BARCODES
+        len(k) == len(bcs)
+        and all(o.startswith(r) or r.startswith(o) for o, r in zip(bcs, k, strict=True))
+        for k in known
     )
 
 
-def isIlluminaPhixBarcode(bcs):
-    """True for the PhiX control on Illumina: all-G P7 (no signal at
-    the index read) with either no P5 or the P5 AGATCTCG(GT)."""
-    if set(bcs[0]) != {"G"}:
-        return False
-    return len(bcs) == 1 or all(
-        k.startswith(b) or b.startswith(k)
-        for k, b in zip("AGATCTCGGT", bcs[1], strict=False)
-    )
-
-
-def splitPhixBarcodes(df, idxCols, readsCol, isPhix):
+def splitPhixBarcodes(df, idxCols, readsCol, known):
     """Split a barcode table into the top 5 unassigned barcodes and the PhiX
     ones. Both are {"P7+P5": [reads in M, fraction]}; empty (NaN) indices
     are left out of the key."""
     mask = pd.Series(
-        [isPhix([str(b) for b in row if pd.notna(b)]) for row in df[idxCols].values],
+        [
+            isPhixBarcode([str(b) for b in row if pd.notna(b)], known)
+            for row in df[idxCols].values
+        ],
         index=df.index,
         dtype=bool,
     )
@@ -870,7 +866,7 @@ def gatherFinalMetrics(outLane, flowcell):
         undTotal = muxDF[muxDF["SampleID"] == "Undetermined"]["# Reads"].sum()
         bcDF["% of Unknown Barcodes"] = bcDF["# Reads"] / undTotal
         BCDic, phixDic = splitPhixBarcodes(
-            bcDF, idxCols, "# Reads", isIlluminaPhixBarcode
+            bcDF, idxCols, "# Reads", getPhixBarcodes(flowcell.config, "illumina")
         )
     else:
         # Aviti assigned
@@ -891,7 +887,7 @@ def gatherFinalMetrics(outLane, flowcell):
             bcDF,
             list(bcDF.filter(like="I", axis=1).columns),
             "Count",
-            isPhixBarcode,
+            getPhixBarcodes(flowcell.config, "aviti"),
         )
 
     # runTime
