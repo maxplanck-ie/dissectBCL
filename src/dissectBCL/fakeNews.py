@@ -772,6 +772,62 @@ def buildContaminationDic(outPath, ssdf):
     return sampleDiv
 
 
+def getPhixBarcodes(config, sequencer):
+    """PhiX control barcodes from [phix] in the config, as a list of tuples of
+    index sequences. The key is 'aviti' or 'illumina'; each value is a comma
+    separated list of pairs 'I1+I2' (a single index is just 'I1').
+    No [phix] section or key means no barcode is treated as PhiX."""
+    key = "aviti" if sequencer == "aviti" else "illumina"
+    raw = config.get("phix", key, fallback="")
+    return [
+        tuple(i.strip() for i in pair.split("+"))
+        for pair in raw.split(",")
+        if pair.strip()
+    ]
+
+
+def isPhixBarcode(bcs, known):
+    """True if the observed index sequences match one of the known PhiX
+    barcodes. Same number of indices, same order and strand as in the config.
+    Observed barcodes may be shorter or longer than the reference (e.g. 8 vs
+    10 nt), so each index is compared by prefix."""
+    return any(
+        len(k) == len(bcs)
+        and all(o.startswith(r) or r.startswith(o) for o, r in zip(bcs, k, strict=True))
+        for k in known
+    )
+
+
+def splitPhixBarcodes(df, idxCols, readsCol, known):
+    """Split a barcode table into the top 5 unassigned barcodes and the PhiX
+    ones. Both are {"P7+P5": [reads in M, fraction]}; empty (NaN) indices
+    are left out of the key."""
+    mask = pd.Series(
+        [
+            isPhixBarcode([str(b) for b in row if pd.notna(b)], known)
+            for row in df[idxCols].values
+        ],
+        index=df.index,
+        dtype=bool,
+    )
+
+    def _bcDic(sub):
+        return {
+            joinLis([b for b in x if pd.notna(b)], joinStr="+"): [
+                round(float(n) / 1000000, 2),
+                perc,
+            ]
+            for x, n, perc in zip(
+                sub[idxCols].values,
+                sub[readsCol],
+                sub["% of Unknown Barcodes"],
+                strict=True,
+            )
+        }
+
+    return _bcDic(df[~mask].head(5)), _bcDic(df[mask])
+
+
 # outPath, initTime, flowcellID, ssDic, transferTime, exitStats, solPath
 def gatherFinalMetrics(outLane, flowcell):
     logging.info(f"fakenews - gatherFinalMetrics - {outLane}")
@@ -796,18 +852,22 @@ def gatherFinalMetrics(outLane, flowcell):
             for lane in undDic:
                 undStr += f"Lane {lane}: {round(100 * undDic[lane] / totalReads, 2)}% {round(undDic[lane] / 1000000, 2)}M, "
                 undReads = undStr[:-2]
-        # topBarcodes
+        # topBarcodes: PhiX is reported apart. Top_Unknown_Barcodes.csv has
+        # one block per lane, so sum reads per barcode over lanes, and
+        # take the percentage of all undetermined reads.
         bcDF = pd.read_csv(outPath / "Reports" / "Top_Unknown_Barcodes.csv")
-        bcDF = bcDF.head(5)
-        BCs = [
-            joinLis(list(x), joinStr="+")
-            for x in bcDF.filter(like="index", axis=1).values
-        ]
-        BCReads = list(bcDF["# Reads"])
-        BCReadsPerc = list(bcDF["% of Unknown Barcodes"])
-        BCDic = {}
-        for entry in list(zip(BCs, BCReads, BCReadsPerc, strict=True)):
-            BCDic[entry[0]] = [round(float(entry[1]) / 1000000, 2), entry[2]]
+        idxCols = list(bcDF.filter(like="index", axis=1).columns)
+        bcDF = (
+            bcDF.groupby(idxCols, dropna=False, sort=False)["# Reads"]
+            .sum()
+            .reset_index()
+            .sort_values("# Reads", ascending=False, kind="stable")
+        )
+        undTotal = muxDF[muxDF["SampleID"] == "Undetermined"]["# Reads"].sum()
+        bcDF["% of Unknown Barcodes"] = bcDF["# Reads"] / undTotal
+        BCDic, phixDic = splitPhixBarcodes(
+            bcDF, idxCols, "# Reads", getPhixBarcodes(flowcell.config, "illumina")
+        )
     else:
         # Aviti assigned
         with open(outPath / "RunStats.json") as f:
@@ -818,19 +878,17 @@ def gatherFinalMetrics(outLane, flowcell):
         undReads = int(
             round((1 - _rundata["PercentAssignedReads"] / 100) * totalReads, 0)
         )
-        # topBarcodes
+        # topBarcodes: known PhiX control barcodes are reported apart,
+        # so the top 5 only holds truly unassigned barcodes.
         bcDF = pd.read_csv(outPath / "UnassignedSequences.csv")
         tot_und = bcDF["Count"].sum()
         bcDF["% of Unknown Barcodes"] = round((bcDF["Count"] / tot_und), 2)
-        bcDF = bcDF.head(5)
-        BCs = [
-            joinLis(list(x), joinStr="+") for x in bcDF.filter(like="I", axis=1).values
-        ]
-        BCReads = list(bcDF["Count"])
-        BCReadsPerc = list(bcDF["% of Unknown Barcodes"])
-        BCDic = {}
-        for entry in list(zip(BCs, BCReads, BCReadsPerc, strict=True)):
-            BCDic[entry[0]] = [round(float(entry[1]) / 1000000, 2), entry[2]]
+        BCDic, phixDic = splitPhixBarcodes(
+            bcDF,
+            list(bcDF.filter(like="I", axis=1).columns),
+            "Count",
+            getPhixBarcodes(flowcell.config, "aviti"),
+        )
 
     # runTime
     runTime = datetime.datetime.now() - flowcell.startTime
@@ -871,6 +929,7 @@ def gatherFinalMetrics(outLane, flowcell):
         "undetermined": undReads,
         "totalReads": totalReads,
         "topBarcodes": BCDic,
+        "phixBarcodes": phixDic,
         "spaceFree_rap": getDiskSpace(outPath),
         "spaceFree_sol": getDiskSpace(flowcell.bclPath),
         "runTime": runTime,

@@ -7,12 +7,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pandas as pd
+import pytest
 
 from dissectBCL.fakeNews import (
     MAIL_SILENT_ATTEMPTS,
     RESTART_NOTICE,
     buildContaminationDic,
     gatherFinalMetrics,
+    getPhixBarcodes,
+    isPhixBarcode,
     mailHome,
     parseAvitiLoadingFormat,
     parseAvitiPhixByLane,
@@ -816,6 +819,33 @@ class Test_buildContaminationDic:
         assert result["S1"] == ["NA", "None", "mouse (GRCm39)", ""]
 
 
+def _phix_config():
+    config = configparser.ConfigParser()
+    config["phix"] = {
+        "aviti": "ATGTCGCTAG+CTAGCTCGTA, CACAGATCGT+ACGAGAGTCT,"
+        "GCACATAGTC+GACTACTAGC, TGTGTCGACA+TGTCTGACAG",
+        "illumina": "GGGGGGGGGG+AGATCTCGGT, GGGGGGGGGG",
+    }
+    return config
+
+
+class Test_getPhixBarcodes:
+    def test_parses_pairs_and_single_index(self):
+        assert getPhixBarcodes(_phix_config(), "novaseq") == [
+            ("GGGGGGGGGG", "AGATCTCGGT"),
+            ("GGGGGGGGGG",),
+        ]
+
+    def test_missing_section_means_no_phix(self):
+        assert getPhixBarcodes(configparser.ConfigParser(), "aviti") == []
+
+    def test_swapped_or_extra_indices_do_not_match(self):
+        known = [("ATGTCGCTAG", "CTAGCTCGTA")]
+        assert isPhixBarcode(["ATGTCGCT", "CTAGCTCG"], known)
+        assert not isPhixBarcode(["CTAGCTCGTA", "ATGTCGCTAG"], known)
+        assert not isPhixBarcode(["ATGTCGCTAG"], known)
+
+
 class Test_gatherFinalMetrics_aviti:
     def test_computes_run_and_sample_metrics(self, tmp_path):
         outLane = "run1_lanes_1"
@@ -827,9 +857,9 @@ class Test_gatherFinalMetrics_aviti:
         )
         pd.DataFrame(
             {
-                "I1": ["AAAA", "GGGG"],
-                "I2": ["CCCC", "TTTT"],
-                "Count": [50, 30],
+                "I1": ["GCACATAGTC", "AAAA", "ATGTCGCT", "GGGG"],
+                "I2": ["GACTACTAGC", "CCCC", "CTAGCTCG", "TTTT"],
+                "Count": [700, 50, 100, 30],
             }
         ).to_csv(outPath / "UnassignedSequences.csv", index=False)
 
@@ -857,15 +887,21 @@ class Test_gatherFinalMetrics_aviti:
             flowcellID="FCID123",
             transferTime=datetime.timedelta(minutes=1),
             exitStats={},
+            config=_phix_config(),
         )
 
         result = gatherFinalMetrics(outLane, flowcell)
 
         assert result["undetermined"] == 200
         assert result["totalReads"] == 1000
+        # PhiX control pairs (10 nt and truncated 8 nt) are kept out of the top list
         assert result["topBarcodes"] == {
-            "AAAA+CCCC": [0.0, 0.62],
-            "GGGG+TTTT": [0.0, 0.38],
+            "AAAA+CCCC": [0.0, 0.06],
+            "GGGG+TTTT": [0.0, 0.03],
+        }
+        assert result["phixBarcodes"] == {
+            "GCACATAGTC+GACTACTAGC": [0.0, 0.8],
+            "ATGTCGCT+CTAGCTCG": [0.0, 0.11],
         }
         assert result["optDup"] == [["P1", "S1", "SampleOne", "NA", 0.8, 800000]]
         assert result["contamination"] == {}
@@ -874,6 +910,88 @@ class Test_gatherFinalMetrics_aviti:
         assert result["barcodeMask"] == "Y100;I8;I8;Y100"
         assert result["P5RC"] is False
         assert result["sequencer"] == "aviti"
+
+
+class Test_gatherFinalMetrics_illumina_barcodes:
+    @staticmethod
+    def _run(tmp_path, topCsv, undPerLane):
+        outLane = "run1_lanes_1_2"
+        outBaseDir = tmp_path / "out"
+        reports = outBaseDir / outLane / "Reports"
+        reports.mkdir(parents=True)
+        pd.DataFrame(
+            {
+                "Lane": [1, 2] + sorted(undPerLane),
+                "SampleID": ["S1", "S1"] + ["Undetermined"] * len(undPerLane),
+                "# Reads": [500, 500] + [undPerLane[k] for k in sorted(undPerLane)],
+            }
+        ).to_csv(reports / "Demultiplex_Stats.csv", index=False)
+        (reports / "Top_Unknown_Barcodes.csv").write_text(topCsv)
+        ssdf = pd.DataFrame(
+            {
+                "Sample_ID": ["S1"],
+                "Sample_Name": ["SampleOne"],
+                "Sample_Project": ["P1"],
+                "reqDepth": [1000000],
+                "gotDepth": [800000],
+            }
+        )
+        ssDic = {
+            "sampleSheet": ssdf,
+            "mask": "Y100;I8;I8;Y100",
+            "mismatch": {"BarcodeMismatchesIndex1": 1},
+            "P5RC": False,
+        }
+        flowcell = SimpleNamespace(
+            outBaseDir=outBaseDir,
+            sampleSheet=SimpleNamespace(ssDic={outLane: ssDic}),
+            sequencer="novaseq",
+            startTime=datetime.datetime.now(),
+            bclPath=tmp_path,
+            flowcellID="FCID123",
+            transferTime=datetime.timedelta(minutes=1),
+            exitStats={},
+            config=_phix_config(),
+        )
+        return gatherFinalMetrics(outLane, flowcell)
+
+    def test_phix_apart_and_lanes_summed(self, tmp_path):
+        top = (
+            "Lane,index,index2,# Reads,% of Unknown Barcodes,% of All Reads\n"
+            "1,GGGGGGGG,AGATCTCG,6000000,0.6,0.1\n"
+            "1,AAAAAAAA,CCCCCCCC,1000000,0.1,0.1\n"
+            "1,GGGGGGGG,TGCTCATG,500000,0.05,0.1\n"
+            "2,GGGGGGGGGG,AGATCTCGGT,3000000,0.6,0.1\n"
+            "2,AAAAAAAA,CCCCCCCC,1000000,0.2,0.1\n"
+            "2,TTTTTTTT,CCCCCCCC,500000,0.1,0.1\n"
+        )
+        result = self._run(tmp_path, top, {1: 10000000, 2: 5000000})
+
+        # lane-2 barcode appears too, and counts are summed over lanes
+        top5 = result["topBarcodes"]
+        assert list(top5) == [
+            "AAAAAAAA+CCCCCCCC",
+            "GGGGGGGG+TGCTCATG",
+            "TTTTTTTT+CCCCCCCC",
+        ]
+        assert [v[0] for v in top5.values()] == [2.0, 0.5, 0.5]
+        assert top5["AAAAAAAA+CCCCCCCC"][1] == pytest.approx(2000000 / 15000000)
+        # PhiX recognised at 8 nt and at 10 nt
+        assert list(result["phixBarcodes"]) == [
+            "GGGGGGGG+AGATCTCG",
+            "GGGGGGGGGG+AGATCTCGGT",
+        ]
+
+    def test_single_index_has_no_nan_and_is_phix(self, tmp_path):
+        top = (
+            "Lane,index,index2,# Reads,% of Unknown Barcodes,% of All Reads\n"
+            "1,GGGGGGGG,,8000000,0.8,0.1\n"
+            "1,AAAACAAA,,500000,0.05,0.1\n"
+        )
+        result = self._run(tmp_path, top, {1: 10000000})
+
+        assert list(result["phixBarcodes"]) == ["GGGGGGGG"]
+        assert list(result["topBarcodes"]) == ["AAAACAAA"]
 
 
 class Test_parseAvitiLoadingFormat:
